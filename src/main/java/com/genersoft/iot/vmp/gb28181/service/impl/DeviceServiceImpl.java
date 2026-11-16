@@ -1456,10 +1456,16 @@ public class DeviceServiceImpl implements IDeviceService {
         List<TimeStatistics> timeStatisticsList = new ArrayList<>();
         for (int i = 0; i < timeStampList.size(); i++) {
             Long timeStamp = timeStampList.get(i);
+            if(timeStamp==null){
+                continue;
+            }
             TimeStatistics timeStatistics = new TimeStatistics();
             timeStatistics.setTime(DateUtil.timestampMsTo_yyyy_MM_dd_HH_mm_ss(timeStamp));
             if (i > 0) {
                 Long lastTimeStamp = timeStampList.get(i - 1);
+                if(lastTimeStamp==null){
+                    continue;
+                }
                 timeStatistics.setTimeDiff((timeStamp - lastTimeStamp) / 1000);
             }
             timeStatisticsList.add(timeStatistics);

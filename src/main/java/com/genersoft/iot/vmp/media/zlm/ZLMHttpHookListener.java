@@ -2,10 +2,19 @@ package com.genersoft.iot.vmp.media.zlm;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.genersoft.iot.vmp.common.InviteSessionType;
+import com.genersoft.iot.vmp.common.StreamInfo;
 import com.genersoft.iot.vmp.common.enums.MediaStreamUtil;
 import com.genersoft.iot.vmp.conf.MediaConfig;
 import com.genersoft.iot.vmp.conf.UserSetting;
 import com.genersoft.iot.vmp.conf.VideoConfig;
+import com.genersoft.iot.vmp.gb28181.bean.Device;
+import com.genersoft.iot.vmp.gb28181.bean.DeviceChannel;
+import com.genersoft.iot.vmp.gb28181.service.IDeviceChannelService;
+import com.genersoft.iot.vmp.gb28181.service.IDeviceService;
+import com.genersoft.iot.vmp.gb28181.service.IInviteStreamService;
+import com.genersoft.iot.vmp.gb28181.service.IPlayService;
+import com.genersoft.iot.vmp.gb28181.transmit.callback.DeferredResultHolder;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
 import com.genersoft.iot.vmp.media.bean.ResultForOnPublish;
 import com.genersoft.iot.vmp.media.event.media.*;
@@ -17,21 +26,32 @@ import com.genersoft.iot.vmp.media.zlm.event.HookZlmServerKeepaliveEvent;
 import com.genersoft.iot.vmp.media.zlm.event.HookZlmServerStartEvent;
 import com.genersoft.iot.vmp.service.IMediaService;
 import com.genersoft.iot.vmp.service.WvpNoticeService;
+import com.genersoft.iot.vmp.service.bean.ErrorCallback;
+import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import com.genersoft.iot.vmp.utils.MediaServerUtils;
+import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
+import com.genersoft.iot.vmp.vmanager.bean.StreamContent;
+import com.genersoft.iot.vmp.vmanager.bean.WVPResult;
 import io.swagger.v3.oas.annotations.Hidden;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.util.Assert;
 import org.springframework.util.ObjectUtils;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.context.request.async.DeferredResult;
+
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * @description:针对 ZLMediaServer的hook事件监听
@@ -64,6 +84,19 @@ public class ZLMHttpHookListener {
 
     @Autowired
     private WvpNoticeService wvpNoticeService;
+
+    @Autowired
+    private IInviteStreamService inviteStreamService;
+
+    @Autowired
+    private IPlayService playService;
+
+
+    @Autowired
+    private IDeviceService deviceService;
+
+    @Autowired
+    private IDeviceChannelService deviceChannelService;
 
 
     /**
@@ -231,17 +264,84 @@ public class ZLMHttpHookListener {
      */
     @ResponseBody
     @PostMapping(value = "/on_stream_not_found", produces = "application/json;charset=UTF-8")
-    public HookResult onStreamNotFound(@RequestBody OnStreamNotFoundHookParam param) {
+    public HookResult onStreamNotFound(HttpServletRequest request,@RequestBody OnStreamNotFoundHookParam param) {
         log.info("[ZLM HOOK] 流未找到：{}->{}->{}/{}", param.getMediaServerId(), param.getSchema(), param.getApp(), param.getStream());
-
 
         MediaServer mediaServer = mediaServerService.getOne(param.getMediaServerId());
         if (!userSetting.getAutoApplyPlay() || mediaServer == null) {
             return HookResult.SUCCESS();
         }
+        if("rtp".equalsIgnoreCase(param.getApp())){
+            //点播唤醒：
+            notifyRtp(request,param.getStream());
+            return HookResult.SUCCESS();
+        }
         MediaNotFoundEvent mediaNotFoundEvent = MediaNotFoundEvent.getInstance(this, param, mediaServer);
         applicationEventPublisher.publishEvent(mediaNotFoundEvent);
         return HookResult.SUCCESS();
+    }
+
+    private WVPResult<StreamContent> notifyRtp(HttpServletRequest request, String streamName) {
+        String[] streamArr = streamName.split("_");
+        if (streamArr.length != 2) {
+            return null; // 保持原来的语义
+        }
+        String deviceId = streamArr[0];
+        String channelId = streamArr[1];
+
+        Device device = deviceService.getDeviceByDeviceId(deviceId);
+        DeviceChannel channel = deviceChannelService.getOne(deviceId, channelId);
+        // 注意：原来这里是 Assert.notNull，抛异常会 500，建议改成返回 fail
+        if (device == null || channel == null) {
+            return WVPResult.fail(ErrorCode.ERROR100.getCode(), "设备或通道不存在");
+        }
+
+        long waitMs = userSetting.getPlayTimeout();
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<WVPResult<StreamContent>> resultRef = new AtomicReference<>();
+
+        ErrorCallback<StreamInfo> callback = (code, msg, streamInfo) -> {
+            try {
+                WVPResult<StreamContent> wvpResult = new WVPResult<>();
+                if (code == InviteErrorCode.SUCCESS.getCode()) {
+                    wvpResult.setCode(ErrorCode.SUCCESS.getCode());
+                    wvpResult.setMsg(ErrorCode.SUCCESS.getMsg());
+                    if (streamInfo != null) {
+                        wvpResult.setData(new StreamContent(streamInfo)); // 按需保留原有 IP/转码后缀处理
+                    }
+                } else {
+                    wvpResult.setCode(code);
+                    wvpResult.setMsg(msg);
+                }
+                resultRef.set(wvpResult);
+            } finally {
+                latch.countDown(); // 必须放 finally，防止构造异常导致永久阻塞
+            }
+        };
+
+        try {
+            playService.play(device, channel, callback);
+        } catch (Exception e) {
+            log.error("[点播唤醒] 异常 deviceId:{}, channelId:{}", deviceId, channelId, e);
+            return WVPResult.fail(ErrorCode.ERROR100.getCode(), e.getMessage());
+        }
+
+        boolean finished;
+        try {
+            finished = latch.await(waitMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            finished = false;
+        }
+
+        if (!finished) {
+            log.info("[点播等待超时] deviceId：{}, channelId：{}", deviceId, channelId);
+            // 原来 DeferredResult.onTimeout 里的清理逻辑挪到这里
+            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
+            deviceChannelService.stopPlay(channel.getId());
+            return WVPResult.fail(ErrorCode.ERROR100.getCode(), "点播超时");
+        }
+        return resultRef.get();
     }
 
     /**
