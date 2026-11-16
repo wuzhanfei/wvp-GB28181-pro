@@ -56,6 +56,9 @@ public class MediaConfig{
     @Value("${media.rtp.port-range}")
     private String rtpPortRange;
 
+    @Value("${media.rtp.proxy-port}")
+    private Integer rtpProxyPort;
+
     @Value("${media.rtp.send-port-range}")
     private String rtpSendPortRange;
 
@@ -112,6 +115,7 @@ public class MediaConfig{
         mediaServer.setSecret(secret);
         mediaServer.setRtpEnable(rtpEnable);
         mediaServer.setRtpPortRange(rtpPortRange);
+        mediaServer.setRtpProxyPort(rtpProxyPort);
         mediaServer.setSendRtpPortRange(rtpSendPortRange);
         mediaServer.setRecordAssistPort(recordAssistPort);
         mediaServer.setHookAliveInterval(10f);
