@@ -14,6 +14,9 @@ import org.springframework.stereotype.Service;
 
 import java.io.*;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -104,7 +107,19 @@ public class LogServiceImpl implements ILogService {
     @Override
     public File getFileByName(String fileName) {
         File logDir = getLogDir();
-
-        return new File(logDir, fileName);
+        if (logDir == null || !logDir.isDirectory()
+                || fileName == null || fileName.isEmpty()
+                // 先彻底拒绝路径分隔符（Windows 下 / 和 \ 都算）
+                || fileName.indexOf('/') >= 0 || fileName.indexOf('\\') >= 0) {
+            return null;
+        }
+        Path base = logDir.toPath().toAbsolutePath().normalize();
+        Path target = base.resolve(fileName).normalize();
+        // 只允许日志目录下的直接文件：父目录必须等于 base，且必须是普通文件（不跟随软链接）
+        if (!base.equals(target.getParent())
+                || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        return target.toFile();
     }
 }
