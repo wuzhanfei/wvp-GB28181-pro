@@ -281,67 +281,66 @@ public class ZLMHttpHookListener {
         return HookResult.SUCCESS();
     }
 
-    private WVPResult<StreamContent> notifyRtp(HttpServletRequest request, String streamName) {
+    private void notifyRtp(HttpServletRequest request, String streamName) {
         String[] streamArr = streamName.split("_");
         if (streamArr.length != 2) {
-            return null; // 保持原来的语义
+            return; // 保持原来的语义
         }
         String deviceId = streamArr[0];
         String channelId = streamArr[1];
 
         Device device = deviceService.getDeviceByDeviceId(deviceId);
+        Assert.notNull(device, "设备不存在");
         DeviceChannel channel = deviceChannelService.getOne(deviceId, channelId);
-        // 注意：原来这里是 Assert.notNull，抛异常会 500，建议改成返回 fail
-        if (device == null || channel == null) {
-            return WVPResult.fail(ErrorCode.ERROR100.getCode(), "设备或通道不存在");
-        }
+        Assert.notNull(channel, "通道不存在");
 
-        long waitMs = userSetting.getPlayTimeout();
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<WVPResult<StreamContent>> resultRef = new AtomicReference<>();
+        DeferredResult<WVPResult<StreamContent>> result = new DeferredResult<>(userSetting.getPlayTimeout().longValue());
 
-        ErrorCallback<StreamInfo> callback = (code, msg, streamInfo) -> {
-            try {
-                WVPResult<StreamContent> wvpResult = new WVPResult<>();
-                if (code == InviteErrorCode.SUCCESS.getCode()) {
-                    wvpResult.setCode(ErrorCode.SUCCESS.getCode());
-                    wvpResult.setMsg(ErrorCode.SUCCESS.getMsg());
-                    if (streamInfo != null) {
-                        wvpResult.setData(new StreamContent(streamInfo)); // 按需保留原有 IP/转码后缀处理
+        result.onTimeout(()->{
+            log.info("[点播等待超时] deviceId：{}, channelId：{}, ", deviceId, channelId);
+            // 释放rtpserver
+            WVPResult<StreamContent> wvpResult = new WVPResult<>();
+            wvpResult.setCode(ErrorCode.ERROR100.getCode());
+            wvpResult.setMsg("点播超时");
+            result.setResult(wvpResult);
+
+            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
+            deviceChannelService.stopPlay(channel.getId());
+        });
+
+        ErrorCallback<StreamInfo> callback  = (code, msg, streamInfo) -> {
+            WVPResult<StreamContent> wvpResult = new WVPResult<>();
+            if (code == InviteErrorCode.SUCCESS.getCode()) {
+                wvpResult.setCode(ErrorCode.SUCCESS.getCode());
+                wvpResult.setMsg(ErrorCode.SUCCESS.getMsg());
+
+                if (streamInfo != null) {
+                    if (userSetting.getUseSourceIpAsStreamIp()) {
+                        streamInfo=streamInfo.clone();//深拷贝
+                        String host;
+                        try {
+                            URL url=new URL(request.getRequestURL().toString());
+                            host=url.getHost();
+                        } catch (MalformedURLException e) {
+                            host=request.getLocalAddr();
+                        }
+                        streamInfo.changeStreamIp(host);
                     }
-                } else {
+                    if (!ObjectUtils.isEmpty(streamInfo.getMediaServer().getTranscodeSuffix()) && !"null".equalsIgnoreCase(streamInfo.getMediaServer().getTranscodeSuffix())) {
+                        streamInfo.setStream(streamInfo.getStream() + "_" + streamInfo.getMediaServer().getTranscodeSuffix());
+                    }
+                    wvpResult.setData(new StreamContent(streamInfo));
+                }else {
                     wvpResult.setCode(code);
                     wvpResult.setMsg(msg);
                 }
-                resultRef.set(wvpResult);
-            } finally {
-                latch.countDown(); // 必须放 finally，防止构造异常导致永久阻塞
+            }else {
+                wvpResult.setCode(code);
+                wvpResult.setMsg(msg);
             }
+            result.setResult(wvpResult);
         };
-
-        try {
-            playService.play(device, channel, callback);
-        } catch (Exception e) {
-            log.error("[点播唤醒] 异常 deviceId:{}, channelId:{}", deviceId, channelId, e);
-            return WVPResult.fail(ErrorCode.ERROR100.getCode(), e.getMessage());
-        }
-
-        boolean finished;
-        try {
-            finished = latch.await(waitMs, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            finished = false;
-        }
-
-        if (!finished) {
-            log.info("[点播等待超时] deviceId：{}, channelId：{}", deviceId, channelId);
-            // 原来 DeferredResult.onTimeout 里的清理逻辑挪到这里
-            inviteStreamService.removeInviteInfoByDeviceAndChannel(InviteSessionType.PLAY, channel.getId());
-            deviceChannelService.stopPlay(channel.getId());
-            return WVPResult.fail(ErrorCode.ERROR100.getCode(), "点播超时");
-        }
-        return resultRef.get();
+        playService.play(device, channel, callback);
     }
 
     /**
