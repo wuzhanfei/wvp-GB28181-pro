@@ -9,6 +9,7 @@ import com.genersoft.iot.vmp.conf.UserSetting;
 import com.genersoft.iot.vmp.conf.VersionInfo;
 import com.genersoft.iot.vmp.conf.exception.ControllerException;
 import com.genersoft.iot.vmp.conf.security.JwtUtils;
+import com.genersoft.iot.vmp.conf.security.SecurityUtils;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceChannelService;
 import com.genersoft.iot.vmp.gb28181.service.IDeviceService;
 import com.genersoft.iot.vmp.jt1078.config.JT1078Config;
@@ -124,6 +125,7 @@ public class ServerController {
     @GetMapping(value = "/media_server/check")
     @ResponseBody
     public MediaServer checkMediaServer(@RequestParam String ip, @RequestParam int port, @RequestParam String secret, @RequestParam String type) {
+        checkAdminPermission();
         return mediaServerService.checkMediaServer(ip, port, secret, type);
     }
 
@@ -133,6 +135,7 @@ public class ServerController {
     @GetMapping(value = "/media_server/record/check")
     @ResponseBody
     public void checkMediaRecordServer(@RequestParam String ip, @RequestParam int port) {
+        checkAdminPermission();
         boolean checkResult = mediaServerService.checkMediaRecordServer(ip, port);
         if (!checkResult) {
             throw new ControllerException(ErrorCode.ERROR100.getCode(), "连接失败");
@@ -144,6 +147,7 @@ public class ServerController {
     @PostMapping(value = "/media_server/save")
     @ResponseBody
     public void saveMediaServer(@RequestBody MediaServer mediaServer) {
+        checkAdminPermission();
         MediaServer mediaServerItemInDatabase = mediaServerService.getOneFromDatabase(mediaServer.getId());
 
         if (mediaServerItemInDatabase != null) {
@@ -154,6 +158,12 @@ public class ServerController {
             MediaServerChangeEvent event = new MediaServerChangeEvent(this);
             event.setMediaServerItemList(mediaServer);
             applicationEventPublisher.publishEvent(event);
+        }
+    }
+
+    private void checkAdminPermission() {
+        if (SecurityUtils.getUserInfo().getRole().getId() != 1) {
+            throw new ControllerException(ErrorCode.ERROR403);
         }
     }
 
