@@ -6,18 +6,22 @@ import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.TypeReference;
 import com.genersoft.iot.vmp.media.bean.MediaServer;
 import com.genersoft.iot.vmp.media.zlm.dto.*;
+import com.genersoft.iot.vmp.utils.SafePathUtils;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
 import okhttp3.logging.HttpLoggingInterceptor;
 import org.jetbrains.annotations.NotNull;
 import org.springframework.stereotype.Component;
 
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -189,19 +193,24 @@ public class ZLMRESTfulUtils {
             OkHttpClient client = getClient();
             Response response = client.newCall(request).execute();
             if (response.isSuccessful()) {
+                result = Objects.requireNonNull(response.body()).bytes();
                 if (targetPath != null) {
-                    File snapFolder = new File(targetPath);
-                    if (!snapFolder.exists()) {
-                        if (!snapFolder.mkdirs()) {
-                            log.warn("{}路径创建失败", snapFolder.getAbsolutePath());
+                    Path snapFile = SafePathUtils.resolveChild(targetPath, fileName);
+                    if (snapFile == null) {
+                        log.warn("[ {} ]非法的快照文件名: {}", url, fileName);
+                    } else {
+                        try {
+                            Files.createDirectories(snapFile.getParent());
+                            try (OutputStream outStream = Files.newOutputStream(snapFile,
+                                    StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                                    StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
+                                outStream.write(result);
+                                outStream.flush();
+                            }
+                        } catch (IOException e) {
+                            log.warn("[ {} ]快照文件写入失败: {}", url, snapFile, e);
                         }
                     }
-                    File snapFile = new File(targetPath + File.separator + fileName);
-                    FileOutputStream outStream = new FileOutputStream(snapFile);
-                    result = Objects.requireNonNull(response.body()).bytes();
-                    outStream.write(result);
-                    outStream.flush();
-                    outStream.close();
                 }
             } else {
                 log.error("[ {} ]请求失败: {} {}", url, response.code(), response.message());

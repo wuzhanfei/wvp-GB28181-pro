@@ -15,6 +15,7 @@ import com.genersoft.iot.vmp.gb28181.service.IInviteStreamService;
 import com.genersoft.iot.vmp.gb28181.transmit.callback.DeferredResultHolder;
 import com.genersoft.iot.vmp.gb28181.transmit.cmd.ISIPCommander;
 import com.genersoft.iot.vmp.service.redisMsg.IRedisRpcService;
+import com.genersoft.iot.vmp.utils.SafePathUtils;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import com.genersoft.iot.vmp.vmanager.bean.WVPResult;
 import com.github.pagehelper.PageInfo;
@@ -34,10 +35,11 @@ import org.springframework.util.ObjectUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.request.async.DeferredResult;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.List;
 
 @Tag(name  = "国标设备查询", description = "国标设备查询")
@@ -395,14 +397,17 @@ public class DeviceQuery {
 	@Parameter(name = "channelId", description = "通道国标编号", required = true)
 	@Parameter(name = "mark", description = "标识", required = false)
 	public void getSnap(HttpServletResponse resp, @PathVariable String deviceId, @PathVariable String channelId, @RequestParam(required = false) String mark) {
-
-		try {
-			final InputStream in = Files.newInputStream(new File("snap" + File.separator + deviceId + "_" + channelId + (mark == null? ".jpg": ("_" + mark + ".jpg"))).toPath());
+		String fileName = deviceId + "_" + channelId + (mark == null ? ".jpg" : ("_" + mark + ".jpg"));
+		Path file = SafePathUtils.resolveChild("snap", fileName);
+		if (file == null || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+			resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
+			return;
+		}
+		try (InputStream in = Files.newInputStream(file)) {
 			resp.setContentType(MediaType.IMAGE_PNG_VALUE);
 			ServletOutputStream outputStream = resp.getOutputStream();
-			IOUtils.copy(in, resp.getOutputStream());
-			in.close();
-			outputStream.close();
+			IOUtils.copy(in, outputStream);
+			outputStream.flush();
 		} catch (IOException e) {
 			resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
 		}
