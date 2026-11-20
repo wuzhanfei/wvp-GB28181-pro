@@ -1,0 +1,18 @@
+--- #################### 注册中心 + 配置中心相关配置 ####################
+
+spring:
+  cloud:
+    compatibility-verifier:
+      enabled: false
+    nacos:
+      server-addr: nacos:8848 # Nacos 服务器地址
+      username: nacos
+      password: o8YRIL!=b&BD
+      discovery: # 【配置中心】配置项
+        namespace: 34e6a0b6-5690-4bd7-b963-6bda8c81d94f # 命名空间。这里使用 dev 开发环境
+        group: DEFAULT_GROUP # 使用的 Nacos 配置分组，默认为 DEFAULT_GROUP
+        metadata:
+          version: 1.0.0 # 服务实例的版本号，可用于灰度发布
+      config: # 【注册中心】配置项
+        namespace: 34e6a0b6-5690-4bd7-b963-6bda8c81d94f # 命名空间。这里使用 dev 开发环境
+        group: DEFAULT_GROUP # 使用的 Nacos 配置分组，默认为 DEFAULT_GROUP

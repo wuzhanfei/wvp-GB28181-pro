@@ -2,7 +2,7 @@ spring:
   application:
     name: wvp-server
   profiles:
-    active: dev
+    active: prod
 
   config:
     import:
