@@ -23,8 +23,8 @@ module.exports = {
    * In most cases please use '/' !!!
    * Detail: https://cli.vuejs.org/config/#publicpath
    */
-  publicPath: "/",
-  outputDir: "../src/main/resources/static",
+  publicPath: "/wvp",
+  outputDir: "dist",
   assetsDir: "static",
   lintOnSave: false, // Disable ESLint to avoid warnings
   productionSourceMap: false,
@@ -40,15 +40,15 @@ module.exports = {
     },
     // before: require('./mock/mock-server.js'),
     proxy: {
-      "/dev-api": {
-        target: "http://127.0.0.1:18080",
+      "/wvp/dev-api": {
+        target: "http://wvp-service-vianal:18080",
         changeOrigin: true,
         pathRewrite: {
           "^/dev-api": "/",
         },
       },
-      "/static/snap": {
-        target: "http://127.0.0.1:18080",
+      "/wvp/static/snap": {
+        target: "http://wvp-service-vianal:18080",
         changeOrigin: true,
         // pathRewrite: {
         //   '^/static/snap': '/static/snap'
