@@ -29,6 +29,7 @@ import com.genersoft.iot.vmp.service.WvpNoticeService;
 import com.genersoft.iot.vmp.service.bean.ErrorCallback;
 import com.genersoft.iot.vmp.service.bean.InviteErrorCode;
 import com.genersoft.iot.vmp.utils.MediaServerUtils;
+import com.genersoft.iot.vmp.utils.PushSignUtils;
 import com.genersoft.iot.vmp.vmanager.bean.ErrorCode;
 import com.genersoft.iot.vmp.vmanager.bean.StreamContent;
 import com.genersoft.iot.vmp.vmanager.bean.WVPResult;
@@ -154,6 +155,19 @@ public class ZLMHttpHookListener {
             result.setEnable_audio(false);
             return result;
         }
+        if(checkOpenPushApp(param.getApp())){
+            Map<String, String> paramMap = MediaServerUtils.urlParamToMap(param.getParams());
+            if(!PushSignUtils.verify(videoConfig.getOpenPushSecret(), param.getApp(), param.getStream(),
+                    paramMap.get("time"), paramMap.get("sign"))){
+                log.info("[ZLM HOOK] 开放推流鉴权失败：{}->{}", param.getMediaServerId(), param);
+                return HookResultForOnPublish.Fail();
+            }
+            HookResultForOnPublish result = HookResultForOnPublish.SUCCESS();
+            result.setEnable_mp4(videoConfig.isOpenPushEnableMp4());
+            result.setEnable_audio(false);
+            log.info("[ZLM HOOK] 开放推流鉴权成功：{}->{}/{}", param.getMediaServerId(), param.getApp(), param.getStream());
+            return result;
+        }
         log.info("[ZLM HOOK]推流鉴权：{}->{}", param.getMediaServerId(), param);
         // TODO 加快处理速度
 
@@ -187,6 +201,11 @@ public class ZLMHttpHookListener {
             if(!param.isRegist()){
                 wvpNoticeService.sendZlmStreamHook(param.getApp(),param.getStream(),0);
             }
+            return HookResult.SUCCESS();
+        }
+        if(checkOpenPushApp(param.getApp())){
+            wvpNoticeService.sendOpenPushNotice(param.getApp(), param.getStream(), param.isRegist() ? 1 : 0,
+                    param.getMediaServerId(), System.currentTimeMillis());
             return HookResult.SUCCESS();
         }
         MediaServer mediaServer = mediaServerService.getOne(param.getMediaServerId());
@@ -449,5 +468,9 @@ public class ZLMHttpHookListener {
 
     private boolean checkTaskProxyApp(String app){
         return StringUtils.isNotBlank(app) && app.equalsIgnoreCase(videoConfig.getTaskStreamApp());
+    }
+
+    private boolean checkOpenPushApp(String app){
+        return StringUtils.isNotBlank(app) && app.equalsIgnoreCase(videoConfig.getOpenPushApp());
     }
 }
